@@ -8,6 +8,7 @@ Telefonda (Android) ve bilgisayarda (Windows) ayrı ayrı, aynı anda çalışı
 - **📅 Rutin kural:** Seçtiğin gün ve saatlerde her hafta otomatik kilitlenir.
 - **📚 Ders modu:** "Ders çalışmaya başla"ya bas → süreyi seç (örn. 4 saat), istersen başlangıç saatini seç (örn. 15:00), o an neyin kilitleneceğini işaretle. Süre bitmeden açılmaz, iptal edilemez. Son seçimin bir dahaki sefere hazır gelir.
 - **📚 Ders kuralı:** Haftalık sabit ders saatlerin için (örn. hafta içi 14:00–17:00).
+- **⏳ Günlük limit:** Uygulamaya/siteye günlük süre koy (örn. Instagram günde 1 saat). Birden fazla şey seçersen süre ortak sayılır. Limit dolunca gece 00:00'a kadar kilitli. Telefonda uygulama + Chrome'daki site süresi sayılır (ekran açıkken); bilgisayarda programın açık kaldığı süre sayılır. Limiti düşürmek hemen, artırmak/silmek ertesi gün geçerli.
 - **⭐ Favoriler:** Instagram, YouTube, TikTok, X, Facebook, Reddit, Twitch, Netflix, Snapchat, Discord, Pinterest, WhatsApp — tek tıkla uygulama + site birlikte. Listede olmayanları "Diğer uygulamalar / siteler"den eklersin.
 - Saatler elle yazılmaz, **saat seçiciden** seçilir. Başlangıç = bitiş → tüm gün. 23:00 → 07:00 gece yarısını aşar.
 - Kısıtlamayı **artıran** değişiklik **hemen**, **azaltan** değişiklik (saat kısaltma, hedef çıkarma, kural silme) **ertesi gün** geçerli olur.

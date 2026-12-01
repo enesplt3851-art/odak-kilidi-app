@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 
@@ -11,6 +12,7 @@ import android.view.accessibility.AccessibilityEvent
  * Ön plandaki uygulamayı izler:
  *  1) Yasak saatlerde engelli uygulamaları ve tarayıcıdaki engelli siteleri kapatır.
  *  2) Her zaman (kaldırma izni günü hariç) Ayarlar'da bu uygulamayı kapatma/silme ekranlarını kapatır.
+ *  3) Günlük limitli uygulama/sitelerde geçen süreyi sayar (5 sn'de bir, ekran açıkken), limit dolunca kapatır.
  */
 class BlockService : AccessibilityService() {
 
@@ -114,6 +116,65 @@ class BlockService : AccessibilityService() {
             startActivity(i)
         } catch (e: Exception) {
             // yoksay
+        }
+    }
+
+    // ---------------- Günlük limit sayacı ----------------
+    private var lastTick = 0L
+
+    private val usageTick = object : Runnable {
+        override fun run() {
+            try { sampleUsage() } catch (e: Exception) { /* yoksay */ }
+            handler.postDelayed(this, 5_000L)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        lastTick = SystemClock.elapsedRealtime()
+        handler.postDelayed(usageTick, 5_000L)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(usageTick)
+        super.onDestroy()
+    }
+
+    /** Öndeki uygulama/site limitliyse geçen süreyi ekle; limit dolduysa kapat. */
+    private fun sampleUsage() {
+        val now = SystemClock.elapsedRealtime()
+        val dtMs = (now - lastTick).coerceIn(0L, 10_000L)
+        lastTick = now
+        val pm = getSystemService(android.content.Context.POWER_SERVICE) as PowerManager
+        if (!pm.isInteractive) return                       // ekran kapalıyken sayma
+        val limits = Store.todaysLimits(Store.active(this))
+        if (limits.isEmpty()) return
+        val fg = rootInActiveWindow?.packageName?.toString() ?: return
+        if (fg == packageName) return
+
+        var target: String? = null
+        if (limits.any { fg in it.apps }) {
+            target = "a:$fg"
+        } else {
+            val bar = urlBars[fg]
+            if (bar != null && limits.any { it.sites.isNotEmpty() }) {
+                val url = readUrl(bar)
+                if (url != null) {
+                    val site = limits.flatMap { it.sites }.firstOrNull { Rules.hostMatches(url, it) }
+                    if (site != null) target = "s:$site"
+                }
+            }
+        }
+        val t = target ?: return
+        Store.addUsage(this, t, (dtMs + 500) / 1000)
+
+        // Limit doldu mu?
+        val st = Store.blockState(this)
+        if (t.startsWith("a:")) {
+            st.apps[fg]?.let { block("app", t, it) }
+        } else {
+            val site = t.substring(2)
+            st.sites[site]?.let { block("site", t, it) }
         }
     }
 

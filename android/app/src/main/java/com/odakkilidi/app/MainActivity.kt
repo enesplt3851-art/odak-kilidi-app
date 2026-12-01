@@ -46,15 +46,27 @@ class MainActivity : Activity() {
         val sessions = Store.sessions(this)
         val now = System.currentTimeMillis()
         val liveSessions = sessions.filter { it.start <= now }
-        if (running.isEmpty() && liveSessions.isEmpty()) {
+        val exceeded = Store.exceededLimits(this, active)
+        if (running.isEmpty() && liveSessions.isEmpty() && exceeded.isEmpty()) {
             val next = Rules.nextStart(active, wm)
             val txt = if (active.rules.isEmpty() && sessions.isEmpty()) "🔓 Şu an serbest"
             else "🔓 Şu an serbest" + (next?.let { "\nSıradaki: ${it.first.name} · ${Rules.fmtWeekMinute((wm + it.second) % WEEK, wm)}" } ?: "")
             root.addView(Ui.banner(this, txt, Ui.GREEN))
         } else {
             val lines = running.map { (r, left) -> "• ${r.name} — ${Rules.fmtWeekMinute((wm + left) % WEEK, wm)}'e kadar" } +
-                liveSessions.map { "• 📚 Ders — ${Rules.fmtMillis(it.end)}'e kadar" }
+                liveSessions.map { "• 📚 Ders — ${Rules.fmtMillis(it.end)}'e kadar" } +
+                exceeded.map { "• ⏳ ${it.name} — günlük limit doldu (00:00'a kadar)" }
             root.addView(Ui.banner(this, "🔒 Şu an kilitli\n" + lines.joinToString("\n"), Ui.RED))
+        }
+
+        // ---------- Bugünkü kullanım ----------
+        val limits = Store.todaysLimits(active)
+        if (limits.isNotEmpty()) {
+            root.addView(Ui.header(this, "⏳ Bugünkü kullanım"))
+            for (r in limits) {
+                val usedMin = (Store.usedSeconds(this, r) / 60).toInt()
+                root.addView(Ui.usageBar(this, r.name, targetsSummary(r.targets()), usedMin, r.limit))
+            }
         }
 
         // ---------- Ders modu ----------
@@ -78,15 +90,18 @@ class MainActivity : Activity() {
         if (shown.rules.isEmpty()) root.addView(Ui.note(this, "Henüz kural yok."))
         shown.rules.forEachIndexed { idx, r ->
             val isOn = running.any { it.first.id == r.id }
-            val when_ = if (r.ranges.isEmpty()) "Saat yok — düzenleyip saat ekle"
-                else Rules.fmtDays(r.days) + " · " + r.ranges.joinToString(", ") { Rules.fmtRange(it) }
+            val when_ = when {
+                r.kind == KIND_LIMIT -> "Günde ${Rules.fmtDuration(r.limit)} · ${Rules.fmtDays(r.days)}"
+                r.ranges.isEmpty() -> "Saat yok — düzenleyip saat ekle"
+                else -> Rules.fmtDays(r.days) + " · " + r.ranges.joinToString(", ") { Rules.fmtRange(it) }
+            }
             root.addView(Ui.ruleCard(this,
-                badge = if (r.kind == KIND_DERS) "📚 DERS" else "📅 RUTİN",
-                badgeColor = if (r.kind == KIND_DERS) Ui.ACCENT else Ui.ACCENT2,
+                badge = when (r.kind) { KIND_DERS -> "📚 DERS"; KIND_LIMIT -> "⏳ LİMİT"; else -> "📅 RUTİN" },
+                badgeColor = when (r.kind) { KIND_DERS -> Ui.ACCENT; KIND_LIMIT -> Ui.AMBER; else -> Ui.ACCENT2 },
                 title = r.name,
                 line1 = when_,
                 line2 = targetsSummary(r.targets()),
-                locked = isOn
+                locked = isOn || exceeded.any { it.id == r.id }
             ) {
                 startActivity(Intent(this, RuleEditActivity::class.java).putExtra("index", idx))
             })

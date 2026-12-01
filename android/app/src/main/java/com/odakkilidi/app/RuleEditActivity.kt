@@ -35,6 +35,11 @@ class RuleEditActivity : Activity() {
     private lateinit var kindNote: TextView
     private lateinit var daysRow: LinearLayout
     private lateinit var rangesBox: LinearLayout
+    private lateinit var rangesSection: LinearLayout
+    private lateinit var limitSection: LinearLayout
+    private lateinit var limitLabel: android.widget.TextView
+    private lateinit var daysNote: android.widget.TextView
+    private var limitMin = 60
 
     private fun dp(v: Int) = Ui.dp(this, v)
 
@@ -49,6 +54,8 @@ class RuleEditActivity : Activity() {
             kind = r.kind
             for (i in 0 until 7) days[i] = r.days[i]
             r.ranges.forEach { ranges.add(intArrayOf(it.start, it.end)) }
+            if (r.limit > 0) limitMin = r.limit
+            if (r.kind == KIND_LIMIT && ranges.isEmpty()) ranges.add(intArrayOf(9 * 60, 12 * 60))
         } else {
             ranges.add(intArrayOf(9 * 60, 12 * 60))
         }
@@ -77,6 +84,8 @@ class RuleEditActivity : Activity() {
 
         // --- Günler ---
         root.addView(Ui.header(this, "📆 Günler"))
+        daysNote = Ui.note(this, "")
+        root.addView(daysNote)
         daysRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(daysRow)
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -85,17 +94,49 @@ class RuleEditActivity : Activity() {
         quick.addView(Ui.chip(this, "Hafta sonu") { for (i in 0 until 7) days[i] = i >= 5; renderDays() })
         root.addView(quick)
 
-        // --- Saatler ---
-        root.addView(Ui.header(this, "⏰ Saatler"))
-        root.addView(Ui.note(this, "Saate dokunarak seç. Başlangıç ile bitiş aynıysa tüm gün. Bitiş başlangıçtan küçükse gece yarısını aşar (23:00 → 07:00)."))
+        // --- Saatler (rutin / ders) ---
+        rangesSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(rangesSection)
+        rangesSection.addView(Ui.header(this, "⏰ Saatler"))
+        rangesSection.addView(Ui.note(this, "Saate dokunarak seç. Başlangıç ile bitiş aynıysa tüm gün. Bitiş başlangıçtan küçükse gece yarısını aşar (23:00 → 07:00)."))
         rangesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(rangesBox)
-        root.addView(Ui.button(this, "+  Saat aralığı ekle") {
+        rangesSection.addView(rangesBox)
+        rangesSection.addView(Ui.button(this, "+  Saat aralığı ekle") {
             val last = ranges.lastOrNull()
             val s = if (last != null) last[1] else 9 * 60
             ranges.add(intArrayOf(s, (s + 60) % 1440))
             renderRanges()
         })
+
+        // --- Günlük süre (limit) ---
+        limitSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(limitSection)
+        limitSection.addView(Ui.header(this, "⏳ Günlük kullanım süresi"))
+        limitSection.addView(Ui.note(this, "Seçtiklerinde bugün toplam bu kadar süre geçince gece 00:00'a kadar kilitlenir. Birden fazla şey seçersen süre ortak sayılır (örn. Instagram + TikTok toplam 1 saat)."))
+        val adj = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            background = Ui.rounded(this@RuleEditActivity, Ui.SURFACE, 18, Ui.BORDER)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = Ui.lp(this@RuleEditActivity, 4)
+        }
+        adj.addView(Ui.chip(this, "−  5 dk") { limitMin = maxOf(5, limitMin - 5); renderLimit() })
+        limitLabel = android.widget.TextView(this).apply {
+            textSize = 26f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(Ui.TEXT)
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.6f)
+        }
+        adj.addView(limitLabel)
+        adj.addView(Ui.chip(this, "+  5 dk") { limitMin = minOf(16 * 60, limitMin + 5); renderLimit() })
+        limitSection.addView(adj)
+        val q1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val q2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((txt, m) in listOf("15 dk" to 15, "30 dk" to 30, "45 dk" to 45, "1 sa" to 60)) q1.addView(Ui.chip(this, txt) { limitMin = m; renderLimit() })
+        for ((txt, m) in listOf("1,5 sa" to 90, "2 sa" to 120, "3 sa" to 180, "4 sa" to 240)) q2.addView(Ui.chip(this, txt) { limitMin = m; renderLimit() })
+        limitSection.addView(q1)
+        limitSection.addView(q2)
 
         // --- Hedefler ---
         picker.addTo(root)
@@ -108,6 +149,11 @@ class RuleEditActivity : Activity() {
         renderKind()
         renderDays()
         renderRanges()
+        renderLimit()
+    }
+
+    private fun renderLimit() {
+        limitLabel.text = Rules.fmtDuration(limitMin)
     }
 
     // ---------------- Bölümler ----------------
@@ -116,10 +162,16 @@ class RuleEditActivity : Activity() {
         kindRow.removeAllViews()
         kindRow.addView(Ui.toggle(this, "📅 Rutin", kind == KIND_RUTIN) { kind = KIND_RUTIN; renderKind() })
         kindRow.addView(Ui.toggle(this, "📚 Ders", kind == KIND_DERS) { kind = KIND_DERS; renderKind() })
-        kindNote.text = if (kind == KIND_RUTIN)
-            "Seçtiğin gün ve saatlerde her hafta otomatik kilitlenir."
-        else
-            "Haftalık sabit ders saatlerin (örn. hafta içi 14:00–17:00). Anlık ders için ana ekrandaki \"Ders çalışmaya başla\" butonunu kullan."
+        kindRow.addView(Ui.toggle(this, "⏳ Limit", kind == KIND_LIMIT) { kind = KIND_LIMIT; renderKind() })
+        kindNote.text = when (kind) {
+            KIND_RUTIN -> "Seçtiğin gün ve saatlerde her hafta otomatik kilitlenir."
+            KIND_DERS -> "Haftalık sabit ders saatlerin (örn. hafta içi 14:00–17:00). Anlık ders için ana ekrandaki \"Ders çalışmaya başla\" butonunu kullan."
+            else -> "Günlük kullanım limiti: seçtiklerine günde en fazla belirlediğin süre kadar girebilirsin."
+        }
+        val isLimit = kind == KIND_LIMIT
+        rangesSection.visibility = if (isLimit) View.GONE else View.VISIBLE
+        limitSection.visibility = if (isLimit) View.VISIBLE else View.GONE
+        daysNote.text = if (isLimit) "Limitin geçerli olduğu günler (seçilmeyen günlerde sınırsız)." else "Kuralın geçerli olduğu günler."
     }
 
     private fun renderDays() {
@@ -176,12 +228,19 @@ class RuleEditActivity : Activity() {
     // ---------------- Kaydet / Sil ----------------
 
     private fun save() {
-        val name = nameEdit.text.toString().trim().ifEmpty { if (kind == KIND_DERS) "Ders" else "Rutin" }
-        if (ranges.isEmpty()) {
+        val isLimit = kind == KIND_LIMIT
+        val name = nameEdit.text.toString().trim().ifEmpty {
+            when (kind) { KIND_DERS -> "Ders"; KIND_LIMIT -> "Günlük limit"; else -> "Rutin" }
+        }
+        if (isLimit && days.none { it }) {
+            alert("Gün eksik", "Limitin geçerli olacağı en az bir gün seç.")
+            return
+        }
+        if (!isLimit && ranges.isEmpty()) {
             alert("Saat eksik", "En az bir saat aralığı ekle. (Anlık ders için ana ekrandaki \"Ders çalışmaya başla\" butonunu kullan.)")
             return
         }
-        if (ranges.isNotEmpty() && days.none { it }) {
+        if (!isLimit && days.none { it }) {
             alert("Gün eksik", "En az bir gün seç.")
             return
         }
@@ -196,9 +255,10 @@ class RuleEditActivity : Activity() {
             name = name,
             kind = kind,
             days = days.toList(),
-            ranges = ranges.map { Range(it[0], it[1]) },
+            ranges = if (isLimit) emptyList() else ranges.map { Range(it[0], it[1]) },
             apps = apps,
-            sites = sites
+            sites = sites,
+            limit = if (isLimit) limitMin else 0
         )
         val list = base.rules.toMutableList()
         if (index in list.indices) list[index] = rule else list.add(rule)

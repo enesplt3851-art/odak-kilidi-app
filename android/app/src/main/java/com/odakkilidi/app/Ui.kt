@@ -263,6 +263,47 @@ object Ui {
         setOnClickListener { onClick() }
     }
 
+    /** Günlük kullanım çubuğu: "Instagram 42 dk / 1 sa" + ilerleme. */
+    fun usageBar(ctx: Context, title: String, subtitle: String, usedMin: Int, limitMin: Int) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 14))
+        val done = usedMin >= limitMin
+        background = rounded(ctx, SURFACE, 16, if (done) RED else BORDER)
+        layoutParams = lp(ctx, 10)
+
+        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(TextView(ctx).apply {
+            text = title
+            textSize = 16f
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            setTextColor(TEXT)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(ctx).apply {
+            text = if (done) "🔒 doldu" else "${minOf(usedMin, limitMin)} / ${limitMin} dk"
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (done) RED else MUTED)
+        })
+        addView(top)
+        addView(TextView(ctx).apply { text = subtitle; textSize = 12f; setTextColor(MUTED); setPadding(0, dp(ctx, 2), 0, dp(ctx, 8)) })
+
+        // ilerleme çubuğu
+        val frac = if (limitMin <= 0) 1f else (usedMin.toFloat() / limitMin).coerceIn(0f, 1f)
+        val color = when { done -> RED; frac >= 0.8f -> AMBER; else -> GREEN }
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(ctx, SURFACE2, 8)
+        }
+        bar.addView(View(ctx).apply { background = rounded(ctx, color, 8) },
+            LinearLayout.LayoutParams(0, dp(ctx, 10), maxOf(frac, 0.001f)))
+        bar.addView(View(ctx), LinearLayout.LayoutParams(0, dp(ctx, 10), maxOf(1f - frac, 0.001f)))
+        addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 10)))
+        if (!done) addView(TextView(ctx).apply {
+            text = "Kalan: ${Rules.fmtDuration(limitMin - usedMin)}"
+            textSize = 12f; setTextColor(MUTED); setPadding(0, dp(ctx, 6), 0, 0)
+        })
+    }
+
     fun styleField(ctx: Context, e: EditText) {
         e.setTextColor(TEXT)
         e.setHintTextColor(MUTED)

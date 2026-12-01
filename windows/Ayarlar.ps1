@@ -169,10 +169,12 @@ function Show-RuleEditor($rule) {
 
     # Tür
     $rbRutin = New-Object System.Windows.Forms.RadioButton
-    $rbRutin.Text = 'Rutin (her hafta otomatik)'; $rbRutin.Location = New-Object System.Drawing.Point(15, 70); $rbRutin.Size = New-Object System.Drawing.Size(230, 24)
+    $rbRutin.Text = 'Rutin (haftalık saat)'; $rbRutin.Location = New-Object System.Drawing.Point(15, 70); $rbRutin.Size = New-Object System.Drawing.Size(170, 24)
     $rbDers = New-Object System.Windows.Forms.RadioButton
-    $rbDers.Text = 'Ders (haftalık sabit ders saatleri)'; $rbDers.Location = New-Object System.Drawing.Point(250, 70); $rbDers.Size = New-Object System.Drawing.Size(300, 24)
-    $dlg.Controls.AddRange(@($rbRutin, $rbDers))
+    $rbDers.Text = 'Ders (sabit saat)'; $rbDers.Location = New-Object System.Drawing.Point(190, 70); $rbDers.Size = New-Object System.Drawing.Size(160, 24)
+    $rbLimit = New-Object System.Windows.Forms.RadioButton
+    $rbLimit.Text = 'Günlük kullanım limiti'; $rbLimit.Location = New-Object System.Drawing.Point(355, 70); $rbLimit.Size = New-Object System.Drawing.Size(195, 24)
+    $dlg.Controls.AddRange(@($rbRutin, $rbDers, $rbLimit))
 
     # Günler
     D-Label 'Günler' 15 104 300
@@ -212,6 +214,41 @@ function Show-RuleEditor($rule) {
     $dlg.Controls.AddRange(@($lstRanges, $dtStart, $dtEnd, $btnAddR, $btnDelR))
     D-Label 'Başlangıç = bitiş → tüm gün.  23:00 → 07:00 gibi aralıklar gece yarısını aşar.' 15 316 530 $FontN $Gray
     $script:Ed.lst = $lstRanges; $script:Ed.dtS = $dtStart; $script:Ed.dtE = $dtEnd
+
+    $pnl = New-Object System.Windows.Forms.Panel
+    $pnl.Location = New-Object System.Drawing.Point(10, 190); $pnl.Size = New-Object System.Drawing.Size(540, 150)
+    $pnl.BackColor = $Bg
+    $lh = New-Object System.Windows.Forms.Label
+    $lh.Text = 'Günlük kullanım süresi'; $lh.Font = $FontB; $lh.ForeColor = $Navy
+    $lh.Location = New-Object System.Drawing.Point(5, 6); $lh.Size = New-Object System.Drawing.Size(400, 22)
+    $numLH = New-Object System.Windows.Forms.NumericUpDown
+    $numLH.Minimum = 0; $numLH.Maximum = 16; $numLH.Value = 1; $numLH.Font = New-Object System.Drawing.Font('Segoe UI', 14)
+    $numLH.Location = New-Object System.Drawing.Point(5, 32); $numLH.Size = New-Object System.Drawing.Size(70, 34)
+    $l1 = New-Object System.Windows.Forms.Label; $l1.Text = 'saat'; $l1.ForeColor = $Gray
+    $l1.Location = New-Object System.Drawing.Point(80, 40); $l1.Size = New-Object System.Drawing.Size(45, 22)
+    $numLM = New-Object System.Windows.Forms.NumericUpDown
+    $numLM.Minimum = 0; $numLM.Maximum = 55; $numLM.Increment = 5; $numLM.Value = 0; $numLM.Font = New-Object System.Drawing.Font('Segoe UI', 14)
+    $numLM.Location = New-Object System.Drawing.Point(130, 32); $numLM.Size = New-Object System.Drawing.Size(70, 34)
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = 'dakika (her gün sıfırlanır)'; $l2.ForeColor = $Gray
+    $l2.Location = New-Object System.Drawing.Point(205, 40); $l2.Size = New-Object System.Drawing.Size(220, 22)
+    $pnl.Controls.AddRange(@($lh, $numLH, $l1, $numLM, $l2))
+    $qL = @('15 dk', '30 dk', '45 dk', '1 sa', '2 sa', '3 sa'); $qM = @(15, 30, 45, 60, 120, 180)
+    for ($i = 0; $i -lt $qL.Count; $i++) {
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = $qL[$i]; $b.Tag = $qM[$i]
+        $b.Location = New-Object System.Drawing.Point((5 + $i * 86), 74); $b.Size = New-Object System.Drawing.Size(80, 28)
+        $b.Add_Click({ $m = [int]$this.Tag; $script:Ed.numLH.Value = [math]::Floor($m / 60); $script:Ed.numLM.Value = $m % 60 })
+        $pnl.Controls.Add($b)
+    }
+    $ln = New-Object System.Windows.Forms.Label
+    $ln.Text = 'Bilgisayarda programın AÇIK kaldığı süre sayılır (arka planda/simge durumunda da). Site süresi sayılamaz; limit dolunca bu kuraldaki siteler de gece 00:00''a kadar kapanır.'
+    $ln.ForeColor = $Gray; $ln.Location = New-Object System.Drawing.Point(5, 108); $ln.Size = New-Object System.Drawing.Size(530, 40)
+    $pnl.Controls.Add($ln)
+    $dlg.Controls.Add($pnl)
+    $pnl.BringToFront()
+    $pnl.Visible = $false
+    $script:Ed.pnl = $pnl; $script:Ed.numLH = $numLH; $script:Ed.numLM = $numLM; $script:Ed.rbLimit = $rbLimit
+    $rbLimit.Add_CheckedChanged({ $script:Ed.pnl.Visible = $script:Ed.rbLimit.Checked })
 
     $script:Ed.refresh = {
         $script:Ed.lst.Items.Clear()
@@ -292,7 +329,13 @@ function Show-RuleEditor($rule) {
     $presetProcs = @(); $presetSites = @()
     if ($null -ne $rule) {
         $txtName.Text = $rule.name
-        if ($rule.kind -eq 'ders') { $rbDers.Checked = $true } else { $rbRutin.Checked = $true }
+        if ($rule.kind -eq 'ders') { $rbDers.Checked = $true }
+        elseif ($rule.kind -eq 'limit') {
+            $rbLimit.Checked = $true
+            $numLH.Value = [math]::Min(16, [math]::Floor([int]$rule.limit / 60)); $numLM.Value = [math]::Min(55, [int]$rule.limit % 60)
+            if (@($rule.ranges).Count -eq 0) { [void]$script:Ed.ranges.Add((New-Range 540 720)) }
+        }
+        else { $rbRutin.Checked = $true }
         for ($i = 0; $i -lt 7; $i++) { $dayChecks[$i].Checked = [bool]$rule.days[$i] }
         foreach ($g in @($rule.ranges)) { if ($null -ne $g) { [void]$script:Ed.ranges.Add((New-Range $g.s $g.e)) } }
         $apps = L $rule.apps; $sites = L $rule.sites
@@ -319,12 +362,18 @@ function Show-RuleEditor($rule) {
 
     $btnOk.Add_Click({
         $E = $script:Ed
-        $kind = if ($E.rbDers.Checked) { 'ders' } else { 'rutin' }
+        $kind = if ($E.rbDers.Checked) { 'ders' } elseif ($E.rbLimit.Checked) { 'limit' } else { 'rutin' }
         $name = $E.txtName.Text.Trim()
-        if (-not $name) { $name = if ($kind -eq 'ders') { 'Ders' } else { 'Rutin' } }
+        if (-not $name) { $name = switch ($kind) { 'ders' { 'Ders' } 'limit' { 'Günlük limit' } default { 'Rutin' } } }
         $days = [bool[]]@($E.dayChecks | ForEach-Object { $_.Checked })
-        if ($E.ranges.Count -eq 0) { Show-Msg 'En az bir saat aralığı ekle. (Anlık ders için ana penceredeki "Ders başlat" butonunu kullan.)' 'Warning'; return }
-        if ($E.ranges.Count -gt 0 -and -not ($days -contains $true)) { Show-Msg 'En az bir gün seç.' 'Warning'; return }
+        $limitMin = [int]$E.numLH.Value * 60 + [int]$E.numLM.Value
+        if ($kind -eq 'limit') {
+            if ($limitMin -lt 5) { Show-Msg 'Günlük süre en az 5 dakika olmalı.' 'Warning'; return }
+            if (-not ($days -contains $true)) { Show-Msg 'Limitin geçerli olacağı en az bir gün seç.' 'Warning'; return }
+        } else {
+            if ($E.ranges.Count -eq 0) { Show-Msg 'En az bir saat aralığı ekle. (Anlık ders için ana penceredeki "Ders başlat" butonunu kullan.)' 'Warning'; return }
+            if (-not ($days -contains $true)) { Show-Msg 'En az bir gün seç.' 'Warning'; return }
+        }
         $apps = New-Object System.Collections.Generic.List[string]
         $sites = New-Object System.Collections.Generic.List[string]
         foreach ($idx in $E.clb.CheckedIndices) {
@@ -340,8 +389,9 @@ function Show-RuleEditor($rule) {
         if ($apps.Count -eq 0 -and $sites.Count -eq 0) { Show-Msg 'En az bir favori, program ya da site seç.' 'Warning'; return }
         $E.result = ConvertTo-Rule @{
             id = $E.ruleId; name = $name; kind = $kind; days = $days
-            ranges = @($E.ranges | ForEach-Object { @{ s = $_.s; e = $_.e } })
+            ranges = $(if ($kind -eq 'limit') { @() } else { @($E.ranges | ForEach-Object { @{ s = $_.s; e = $_.e } }) })
             apps = $apps.ToArray(); sites = $sites.ToArray()
+            limit = $(if ($kind -eq 'limit') { $limitMin } else { 0 })
         }
         $E.dlg.DialogResult = 'OK'
         $E.dlg.Close()
@@ -609,13 +659,15 @@ function Update-Form {
     $live = Get-ActiveSessions $st
     $alive = Get-AliveSessions $st
     $session = $live.Count -gt 0
+    $usage = Read-OKUsage
+    $exceeded = Get-ExceededLimits $cfg $usage
 
     # Üst durum
     $activeRules = @(@($cfg.rules) | Where-Object { $null -ne $_ -and (Test-RuleCovers $_ $wm) })
     if (-not (Test-WorkerAlive)) {
         $lblStatus.Text = 'Arka plan servisi çalışmıyor! Kur.bat ile yeniden kur.'
         $lblStatus.BackColor = $Red
-    } elseif ($activeRules.Count -gt 0 -or $session) {
+    } elseif ($activeRules.Count -gt 0 -or $session -or $exceeded.Count -gt 0) {
         $parts = @()
         foreach ($r in $activeRules) {
             $f = Get-RuleFreeIn $r $wm
@@ -623,6 +675,7 @@ function Update-Form {
             $parts += "$($r.name) ($until)"
         }
         foreach ($x in $live) { $parts += "Ders ($(Format-Time (ConvertFrom-IsoTime $x.end))'e kadar)" }
+        foreach ($x in $exceeded) { $parts += "$($x.name) limiti doldu (00:00'a kadar)" }
         $lblStatus.Text = "KİLİTLİ: " + ($parts -join ' · ')
         $lblStatus.BackColor = $Red
     } elseif (@($cfg.rules).Count -eq 0) {
@@ -658,11 +711,15 @@ function Update-Form {
     $lv.BeginUpdate()
     $lv.Items.Clear()
     foreach ($r in $script:Rules) {
-        $on = (Test-RuleCovers $r $wm)
+        $on = (Test-RuleCovers $r $wm) -or (@($exceeded | Where-Object { $_.id -eq $r.id }).Count -gt 0)
         $it = New-Object System.Windows.Forms.ListViewItem(([string]$r.name + $(if ($on) { '  (kilitli)' } else { '' })))
-        [void]$it.SubItems.Add($(if ($r.kind -eq 'ders') { 'Ders' } else { 'Rutin' }))
+        [void]$it.SubItems.Add($(switch ($r.kind) { 'ders' { 'Ders' } 'limit' { 'Limit' } default { 'Rutin' } }))
         $rg = @(@($r.ranges) | Where-Object { $null -ne $_ })
-        if ($rg.Count -eq 0) {
+        if ($r.kind -eq 'limit') {
+            $usedMin = [int][math]::Floor((Get-UsedSeconds $usage $r) / 60)
+            [void]$it.SubItems.Add((Format-Days $r.days))
+            [void]$it.SubItems.Add("Günde $(Format-Duration ([int]$r.limit)) · bugün $usedMin dk")
+        } elseif ($rg.Count -eq 0) {
             [void]$it.SubItems.Add('-')
             [void]$it.SubItems.Add('Saat yok')
         } else {

@@ -5,6 +5,7 @@ $Global:OK_State     = Join-Path $OK_Base 'state.json'
 $Global:OK_Inbox     = Join-Path $OK_Base 'inbox'
 $Global:OK_Heartbeat = Join-Path $OK_Base 'heartbeat.txt'
 $Global:OK_Log       = Join-Path $OK_Base 'worker.log'
+$Global:OK_Usage     = Join-Path $OK_Base 'usage.json'
 $Global:OK_Hosts     = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $Global:OK_Policies  = @(
     'SOFTWARE\Policies\Google\Chrome\URLBlocklist',
@@ -102,12 +103,13 @@ function ConvertTo-Rule($o) {
     if ($null -ne $o.ranges) {
         $ranges = @($o.ranges | Where-Object { $null -ne $_ } | ForEach-Object { New-Range ([int]$_.s) ([int]$_.e) })
     }
-    $kind = if ([string]$o.kind -eq 'ders') { 'ders' } else { 'rutin' }
+    $kind = switch ([string]$o.kind) { 'ders' { 'ders' } 'limit' { 'limit' } default { 'rutin' } }
     $id = if ($o.id) { [string]$o.id } else { New-RuleId }
     $name = if ($o.name) { [string]$o.name } else { 'Kural' }
     [pscustomobject]@{
         id = $id; name = $name; kind = $kind; days = $days; ranges = $ranges
         apps = (L $o.apps); sites = (L $o.sites)
+        limit = $(if ($kind -eq 'limit') { [int]$o.limit } else { 0 })
     }
 }
 
@@ -136,6 +138,7 @@ function ConvertTo-RuleHash($r) {
         days = [bool[]]@($r.days)
         ranges = @(@($r.ranges) | Where-Object { $null -ne $_ } | ForEach-Object { @{ s = [int]$_.s; e = [int]$_.e } })
         apps = [string[]](L $r.apps); sites = [string[]](L $r.sites)
+        limit = [int]$r.limit
     }
 }
 
@@ -217,6 +220,7 @@ function Get-RangeLen($g) {
 
 # Kural, haftanın bu dakikasında yasak mı? (Aralık başladığı güne aittir.)
 function Test-RuleCovers($r, [int]$wm) {
+    if ($r.kind -eq 'limit') { return $false }
     for ($d = 0; $d -lt 7; $d++) {
         if (-not $r.days[$d]) { continue }
         foreach ($g in @($r.ranges)) {
@@ -230,6 +234,7 @@ function Test-RuleCovers($r, [int]$wm) {
 
 # Kural kaç dakika sonra serbest kalır? (Şu an aktif değilse 0, hiç bitmiyorsa -1)
 function Get-RuleFreeIn($r, [int]$wm) {
+    if ($r.kind -eq 'limit') { return 0 }
     $t = 0
     while ($t -lt $OK_Week) {
         $m = ($wm + $t) % $OK_Week
@@ -251,6 +256,7 @@ function Get-RuleFreeIn($r, [int]$wm) {
 
 # Kural en erken kaç dakika sonra başlar? Başlangıç yoksa -1
 function Get-RuleStartsIn($r, [int]$wm) {
+    if ($r.kind -eq 'limit') { return -1 }
     $min = -1
     for ($d = 0; $d -lt 7; $d++) {
         if (-not $r.days[$d]) { continue }
@@ -266,6 +272,7 @@ function Get-RuleStartsIn($r, [int]$wm) {
 
 function Get-RuleMask($r) {
     $b = New-Object System.Collections.BitArray $OK_Week
+    if ($r.kind -eq 'limit') { return , $b }
     for ($d = 0; $d -lt 7; $d++) {
         if (-not $r.days[$d]) { continue }
         foreach ($g in @($r.ranges)) {
@@ -287,6 +294,15 @@ function Get-RuleTargets($r) {
 
 # Yeni ayar eskisinden daha sıkı (ya da aynı) mı? Öyleyse hemen uygulanabilir.
 function Test-StricterOrEqual($new, $old) {
+    # Günlük limitler: her eski limit kuralı yenide (aynı kimlikle) en az o kadar sıkı olmalı
+    foreach ($o in @(@($old.rules) | Where-Object { $null -ne $_ -and $_.kind -eq 'limit' })) {
+        $n = @(@($new.rules) | Where-Object { $null -ne $_ -and $_.id -eq $o.id -and $_.kind -eq 'limit' }) | Select-Object -First 1
+        if ($null -eq $n) { return $false }
+        $nt = Get-RuleTargets $n
+        foreach ($t in (Get-RuleTargets $o)) { if ($nt -notcontains $t) { return $false } }
+        for ($d = 0; $d -lt 7; $d++) { if ($o.days[$d] -and -not $n.days[$d]) { return $false } }
+        if ([int]$n.limit -gt [int]$o.limit) { return $false }
+    }
     $oldRules = @(@($old.rules) | Where-Object { $null -ne $_ })
     $newRules = @(@($new.rules) | Where-Object { $null -ne $_ })
     $oldMasks = @($oldRules | ForEach-Object { , (Get-RuleMask $_) })
@@ -312,7 +328,7 @@ function Test-StricterOrEqual($new, $old) {
 }
 
 # Şu an neler engelli? -> procs, sites, rules (aktif kural adları)
-function Get-BlockState($cfg, [int]$wm, $sessions) {
+function Get-BlockState($cfg, [int]$wm, $sessions, $exceeded) {
     $procs = New-Object System.Collections.Generic.HashSet[string]
     $sites = New-Object System.Collections.Generic.HashSet[string]
     $names = New-Object System.Collections.Generic.List[string]
@@ -325,7 +341,7 @@ function Get-BlockState($cfg, [int]$wm, $sessions) {
             foreach ($s in (L $r.sites)) { [void]$sites.Add($s) }
         }
     }
-    foreach ($x in @($sessions)) {
+    foreach ($x in @(@($sessions) + @($exceeded))) {
         if ($null -eq $x) { continue }
         foreach ($a in (L $x.apps))  { [void]$procs.Add($a) }
         foreach ($s in (L $x.sites)) { [void]$sites.Add($s) }
@@ -421,4 +437,43 @@ function Set-BrowserPolicy($sites) {
         Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/target:computer', '/force' -WindowStyle Hidden
     }
     return $changed
+}
+
+
+# ---------- Günlük kullanım (limitler) ----------
+# usage.json = {"date":"2026-12-01","t":{"discord":1234}}  (saniye; program açık kaldığı süre)
+
+function Read-OKUsage {
+    $u = $null
+    try { if (Test-Path $OK_Usage) { $u = Get-Content $OK_Usage -Raw -Encoding UTF8 | ConvertFrom-Json } } catch {}
+    $h = @{ date = (Get-Today); t = @{} }
+    if ($null -ne $u -and [string]$u.date -eq (Get-Today) -and $null -ne $u.t) {
+        foreach ($p in $u.t.PSObject.Properties) { $h.t[$p.Name] = [long]$p.Value }
+    }
+    return $h
+}
+
+function Save-OKUsage($h) {
+    try {
+        $tmp = "$OK_Usage.tmp"
+        Set-Content -Path $tmp -Value (@{ date = $h.date; t = $h.t } | ConvertTo-Json -Depth 4 -Compress) -Encoding UTF8
+        Move-Item -Path $tmp -Destination $OK_Usage -Force
+    } catch {}
+}
+
+# Bugün geçerli olan limit kuralları
+function Get-TodaysLimits($cfg) {
+    $day = [int][math]::Floor((Get-WeekMinute) / 1440)
+    return , @(@($cfg.rules) | Where-Object { $null -ne $_ -and $_.kind -eq 'limit' -and [int]$_.limit -gt 0 -and $_.days[$day] })
+}
+
+# Bu kuralın programlarında bugün geçen süre (saniye)
+function Get-UsedSeconds($usage, $r) {
+    $sum = [long]0
+    foreach ($a in (L $r.apps)) { if ($usage.t.ContainsKey($a)) { $sum += [long]$usage.t[$a] } }
+    return $sum
+}
+
+function Get-ExceededLimits($cfg, $usage) {
+    return , @((Get-TodaysLimits $cfg) | Where-Object { (Get-UsedSeconds $usage $_) -ge ([long]$_.limit * 60) })
 }

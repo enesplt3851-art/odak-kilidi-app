@@ -97,6 +97,9 @@ function Update-Dates($state) {
 }
 
 $lastBlocked = $null
+$script:Usage = Read-OKUsage
+$lastUsageTick = Get-Date
+$lastUsageSave = Get-Date
 $lastHeartbeat = [datetime]::MinValue
 
 Write-Log 'servis basladi'
@@ -109,7 +112,25 @@ while ($true) {
             if (Update-Dates $state) { $dirty = $true }
             if ($dirty) { Save-OKState $state }
 
-            $bs = Get-BlockState $state.active (Get-WeekMinute) (Get-ActiveSessions $state)
+            # --- Günlük limit: açık olan limitli programların süresini say ---
+            $nowT = Get-Date
+            $dt = [math]::Min(10, [math]::Max(0, ($nowT - $lastUsageTick).TotalSeconds))
+            $lastUsageTick = $nowT
+            if ($script:Usage.date -ne (Get-Today)) { $script:Usage = @{ date = (Get-Today); t = @{} } }
+            $limits = Get-TodaysLimits $state.active
+            if ($limits.Count -gt 0) {
+                $names = @($limits | ForEach-Object { L $_.apps } | ForEach-Object { $_ } | Where-Object { $_ -notmatch '\.' } | Select-Object -Unique)
+                foreach ($n in $names) {
+                    if (Get-Process -Name $n -ErrorAction SilentlyContinue) {
+                        $prev = if ($script:Usage.t.ContainsKey($n)) { [double]$script:Usage.t[$n] } else { 0 }
+                        $script:Usage.t[$n] = $prev + $dt
+                    }
+                }
+            }
+            if (($nowT - $lastUsageSave).TotalSeconds -ge 30) { Save-OKUsage $script:Usage; $lastUsageSave = $nowT }
+            $exceeded = Get-ExceededLimits $state.active $script:Usage
+
+            $bs = Get-BlockState $state.active (Get-WeekMinute) (Get-ActiveSessions $state) $exceeded
             $blocked = ($bs.procs.Count + $bs.sites.Count) -gt 0
 
             if ($blocked) {

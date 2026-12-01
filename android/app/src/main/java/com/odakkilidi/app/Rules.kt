@@ -11,6 +11,7 @@ data class Range(val start: Int, val end: Int)
 
 const val KIND_RUTIN = "rutin"
 const val KIND_DERS = "ders"
+const val KIND_LIMIT = "limit"
 const val WEEK = 7 * 1440
 
 data class Rule(
@@ -20,7 +21,8 @@ data class Rule(
     val days: List<Boolean>,       // 7 eleman: Pzt..Paz
     val ranges: List<Range>,
     val apps: Set<String>,         // paket adları
-    val sites: Set<String>         // alan adları
+    val sites: Set<String>,        // alan adları
+    val limit: Int = 0             // sadece "limit" türünde: günlük süre (dakika)
 ) {
     fun targets(): Set<String> = apps.map { "a:$it" }.toSet() + sites.map { "s:$it" }.toSet()
 }
@@ -82,6 +84,7 @@ object Rules {
 
     /** Kural, haftanın bu dakikasında yasak mı? (Aralık, başladığı güne aittir.) */
     fun covers(r: Rule, wm: Int): Boolean {
+        if (r.kind == KIND_LIMIT) return false
         for (d in 0 until 7) {
             if (!r.days[d]) continue
             for (g in r.ranges) {
@@ -94,6 +97,7 @@ object Rules {
 
     fun mask(r: Rule): BitSet {
         val b = BitSet(WEEK)
+        if (r.kind == KIND_LIMIT) return b
         for (d in 0 until 7) {
             if (!r.days[d]) continue
             for (g in r.ranges) {
@@ -151,6 +155,13 @@ object Rules {
 
     /** Yeni ayar eskisinden daha sıkı (ya da aynı) mı? Öyleyse hemen uygulanabilir. */
     fun isStricterOrEqual(new: Config, old: Config): Boolean {
+        // Günlük limitler: her eski limit kuralı yenide (aynı kimlikle) en az o kadar sıkı olmalı
+        for (o in old.rules.filter { it.kind == KIND_LIMIT }) {
+            val n = new.rules.firstOrNull { it.id == o.id && it.kind == KIND_LIMIT } ?: return false
+            if (!n.targets().containsAll(o.targets())) return false
+            if ((0 until 7).any { o.days[it] && !n.days[it] }) return false
+            if (n.limit > o.limit) return false
+        }
         // Her hedef için eski yasak dakikaları yenide de yasak olmalı
         val oldMasks = old.rules.map { it to mask(it) }
         val newMasks = new.rules.map { it to mask(it) }
@@ -274,6 +285,7 @@ object Rules {
             val g = JSONArray(); r.ranges.forEach { g.put(JSONArray().put(it.start).put(it.end)) }; o.put("ranges", g)
             o.put("apps", JSONArray(r.apps.toList()))
             o.put("sites", JSONArray(r.sites.toList()))
+            if (r.kind == KIND_LIMIT) o.put("limit", r.limit)
             arr.put(o)
         }
         return JSONObject().put("v", 2).put("rules", arr).toString()
@@ -302,7 +314,8 @@ object Rules {
                         days = days,
                         ranges = ranges(r.optJSONArray("ranges")),
                         apps = strSet(r.optJSONArray("apps")),
-                        sites = strSet(r.optJSONArray("sites"))
+                        sites = strSet(r.optJSONArray("sites")),
+                        limit = r.optInt("limit", 0)
                     )
                 }
                 Config(rules)

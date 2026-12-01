@@ -98,8 +98,57 @@ object Store {
         return s.apps to s.sites
     }
 
-    fun blockState(ctx: Context): BlockState =
-        Rules.blockState(active(ctx), Rules.weekMinuteNow(), activeSessions(ctx))
+    fun blockState(ctx: Context): BlockState {
+        val cfg = active(ctx)
+        val base = Rules.blockState(cfg, Rules.weekMinuteNow(), activeSessions(ctx))
+        val exceeded = exceededLimits(ctx, cfg)
+        if (exceeded.isEmpty()) return base
+        val apps = HashMap(base.apps)
+        val sites = HashMap(base.sites)
+        for (r in exceeded) {
+            r.apps.forEach { apps.putIfAbsent(it, "${r.name} · günlük limit doldu") }
+            r.sites.forEach { sites.putIfAbsent(it, "${r.name} · günlük limit doldu") }
+        }
+        return BlockState(apps, sites)
+    }
+
+    // ---- Günlük kullanım (limitler için) ----
+    // "usage" = {"date":"2026-12-01","t":{"a:com.instagram.android":1234, "s:youtube.com":56}} (saniye)
+    private fun usageObj(ctx: Context): org.json.JSONObject {
+        val o = try { org.json.JSONObject(p(ctx).getString("usage", "{}") ?: "{}") } catch (e: Exception) { org.json.JSONObject() }
+        if (o.optString("date") != today() || o.optJSONObject("t") == null) {
+            return org.json.JSONObject().put("date", today()).put("t", org.json.JSONObject())
+        }
+        return o
+    }
+
+    @Synchronized
+    fun addUsage(ctx: Context, target: String, seconds: Long) {
+        if (seconds <= 0) return
+        val o = usageObj(ctx)
+        val t = o.getJSONObject("t")
+        t.put(target, t.optLong(target, 0L) + seconds)
+        p(ctx).edit().putString("usage", o.toString()).apply()
+    }
+
+    /** Bu kuralın hedeflerinde bugün geçen süre (saniye). */
+    fun usedSeconds(ctx: Context, r: Rule): Long {
+        val t = usageObj(ctx).getJSONObject("t")
+        return r.targets().sumOf { t.optLong(it, 0L) }
+    }
+
+    /** Bugün geçerli olan limit kuralları. */
+    fun todaysLimits(cfg: Config): List<Rule> {
+        val day = Rules.weekMinuteNow() / 1440
+        return cfg.rules.filter { it.kind == KIND_LIMIT && it.limit > 0 && it.days[day] }
+    }
+
+    fun exceededLimits(ctx: Context, cfg: Config): List<Rule> =
+        todaysLimits(cfg).filter { usedSeconds(ctx, it) >= it.limit * 60L }
+
+    /** Limit yüzünden kilitli bir hedef mi? (gece yarısına kadar) */
+    fun limitBlocked(ctx: Context, target: String): Boolean =
+        exceededLimits(ctx, active(ctx)).any { target in it.targets() }
 
     // ---- Kaldırma izni ----
     fun unlockDate(ctx: Context): String? {

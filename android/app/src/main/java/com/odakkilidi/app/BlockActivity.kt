@@ -49,7 +49,9 @@ class BlockActivity : Activity() {
             val now = System.currentTimeMillis()
             val sEnd = Store.activeSessions(this).filter { target in it.targets() }.maxOfOrNull { it.end } ?: now
             val bySession = ((sEnd - now + 59_999) / 60_000).toInt()
-            val d = maxOf(byRules, bySession)
+            val toMidnight = 1440 - (wm % 1440)
+            val byLimit = if (Store.limitBlocked(this, target)) toMidnight else 0
+            val d = maxOf(byRules, bySession, byLimit)
             left = if (d >= 7 * 1440) "Sürekli kilitli." else
                 "Açılmasına ${Rules.fmtDuration(d)} var (${Rules.fmtWeekMinute((wm + d) % WEEK, wm)})."
         }
