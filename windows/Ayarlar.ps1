@@ -121,6 +121,7 @@ function Get-TargetsText($r) {
     $presetProcs = @($OK_Presets | ForEach-Object { $_.procs } | ForEach-Object { $_ })
     foreach ($a in $apps)  { if ($presetProcs -notcontains $a) { $names.Add("$a (program)") } }
     foreach ($s in $sites) { if ($presetSites -notcontains $s) { $names.Add($s) } }
+    foreach ($w in (L $r.words)) { $names.Add("`"$w`"") }
     if ($names.Count -eq 0) { return '-' }
     return ($names -join ', ')
 }
@@ -169,12 +170,14 @@ function Show-RuleEditor($rule) {
 
     # Tür
     $rbRutin = New-Object System.Windows.Forms.RadioButton
-    $rbRutin.Text = 'Rutin (haftalık saat)'; $rbRutin.Location = New-Object System.Drawing.Point(15, 70); $rbRutin.Size = New-Object System.Drawing.Size(170, 24)
+    $rbRutin.Text = 'Rutin'; $rbRutin.Location = New-Object System.Drawing.Point(15, 70); $rbRutin.Size = New-Object System.Drawing.Size(95, 24)
     $rbDers = New-Object System.Windows.Forms.RadioButton
-    $rbDers.Text = 'Ders (sabit saat)'; $rbDers.Location = New-Object System.Drawing.Point(190, 70); $rbDers.Size = New-Object System.Drawing.Size(160, 24)
+    $rbDers.Text = 'Ders'; $rbDers.Location = New-Object System.Drawing.Point(115, 70); $rbDers.Size = New-Object System.Drawing.Size(85, 24)
     $rbLimit = New-Object System.Windows.Forms.RadioButton
-    $rbLimit.Text = 'Günlük kullanım limiti'; $rbLimit.Location = New-Object System.Drawing.Point(355, 70); $rbLimit.Size = New-Object System.Drawing.Size(195, 24)
-    $dlg.Controls.AddRange(@($rbRutin, $rbDers, $rbLimit))
+    $rbLimit.Text = 'Günlük limit'; $rbLimit.Location = New-Object System.Drawing.Point(205, 70); $rbLimit.Size = New-Object System.Drawing.Size(140, 24)
+    $rbWords = New-Object System.Windows.Forms.RadioButton
+    $rbWords.Text = 'Yasaklı kelime'; $rbWords.Location = New-Object System.Drawing.Point(350, 70); $rbWords.Size = New-Object System.Drawing.Size(170, 24)
+    $dlg.Controls.AddRange(@($rbRutin, $rbDers, $rbLimit, $rbWords))
 
     # Günler
     D-Label 'Günler' 15 104 300
@@ -325,11 +328,45 @@ function Show-RuleEditor($rule) {
     $btnCancel.Location = New-Object System.Drawing.Point(445, 662); $btnCancel.Size = New-Object System.Drawing.Size(100, 34); $btnCancel.DialogResult = 'Cancel'
     $dlg.Controls.AddRange(@($btnOk, $btnCancel)); $dlg.CancelButton = $btnCancel
 
+    # --- Yasaklı kelime paneli (hedefler alanının üstüne gelir) ---
+    $pw = New-Object System.Windows.Forms.Panel
+    $pw.Location = New-Object System.Drawing.Point(10, 340); $pw.Size = New-Object System.Drawing.Size(540, 314)
+    $pw.BackColor = $Bg
+    $wl = New-Object System.Windows.Forms.Label
+    $wl.Text = 'Yasaklı kelimeler (her satıra bir kelime ya da kelime grubu)'; $wl.Font = $FontB; $wl.ForeColor = $Navy
+    $wl.Location = New-Object System.Drawing.Point(5, 4); $wl.Size = New-Object System.Drawing.Size(530, 22)
+    $txtWords = New-Object System.Windows.Forms.TextBox
+    $txtWords.Multiline = $true; $txtWords.ScrollBars = 'Vertical'; $txtWords.AcceptsReturn = $true
+    $txtWords.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+    $txtWords.Location = New-Object System.Drawing.Point(5, 30); $txtWords.Size = New-Object System.Drawing.Size(530, 170)
+    $wn = New-Object System.Windows.Forms.Label
+    $wn.Text = "Bilgisayarda: tarayıcıdaki aktif sekmenin BAŞLIĞINDA bu kelime geçerse sekme kapanır (Google aramaları dahil). Ayrıca kural aktifken Google Güvenli Arama zorunlu olur.`r`n`r`nKelime TEK BAŞINA geçtiğinde yakalanır: 'bet' yazarsan 'alfabet' engellenmez. Büyük/küçük harf fark etmez."
+    $wn.ForeColor = $Gray; $wn.Location = New-Object System.Drawing.Point(5, 206); $wn.Size = New-Object System.Drawing.Size(530, 100)
+    $pw.Controls.AddRange(@($wl, $txtWords, $wn))
+    $dlg.Controls.Add($pw)
+    $pw.BringToFront()
+    $pw.Visible = $false
+    $script:Ed.pw = $pw; $script:Ed.txtWords = $txtWords; $script:Ed.rbWords = $rbWords
+    $rbWords.Add_CheckedChanged({
+        $E = $script:Ed
+        $E.pw.Visible = $E.rbWords.Checked
+        # Yeni kuralda varsayılan: her gün, tüm gün
+        if ($E.rbWords.Checked -and $E.isNew -and $E.ranges.Count -eq 1 -and $E.ranges[0].s -eq 540 -and $E.ranges[0].e -eq 720) {
+            $E.ranges.Clear(); [void]$E.ranges.Add((New-Range 0 0))
+            foreach ($c in $E.dayChecks) { $c.Checked = $true }
+            & $E.refresh
+        }
+    })
+
     # --- Mevcut değerleri doldur ---
     $presetProcs = @(); $presetSites = @()
     if ($null -ne $rule) {
         $txtName.Text = $rule.name
-        if ($rule.kind -eq 'ders') { $rbDers.Checked = $true }
+        if ($rule.kind -eq 'kelime') {
+            $rbWords.Checked = $true
+            $txtWords.Text = ((L $rule.words) -join "`r`n")
+        }
+        elseif ($rule.kind -eq 'ders') { $rbDers.Checked = $true }
         elseif ($rule.kind -eq 'limit') {
             $rbLimit.Checked = $true
             $numLH.Value = [math]::Min(16, [math]::Floor([int]$rule.limit / 60)); $numLM.Value = [math]::Min(55, [int]$rule.limit % 60)
@@ -359,12 +396,13 @@ function Show-RuleEditor($rule) {
 
     $script:Ed.txtName = $txtName; $script:Ed.rbDers = $rbDers; $script:Ed.clb = $clb; $script:Ed.txtSites = $txtSites
     $script:Ed.ruleId = if ($null -ne $rule) { $rule.id } else { New-RuleId }
+    $script:Ed.isNew = ($null -eq $rule)
 
     $btnOk.Add_Click({
         $E = $script:Ed
-        $kind = if ($E.rbDers.Checked) { 'ders' } elseif ($E.rbLimit.Checked) { 'limit' } else { 'rutin' }
+        $kind = if ($E.rbDers.Checked) { 'ders' } elseif ($E.rbLimit.Checked) { 'limit' } elseif ($E.rbWords.Checked) { 'kelime' } else { 'rutin' }
         $name = $E.txtName.Text.Trim()
-        if (-not $name) { $name = switch ($kind) { 'ders' { 'Ders' } 'limit' { 'Günlük limit' } default { 'Rutin' } } }
+        if (-not $name) { $name = switch ($kind) { 'ders' { 'Ders' } 'limit' { 'Günlük limit' } 'kelime' { 'Yasaklı kelimeler' } default { 'Rutin' } } }
         $days = [bool[]]@($E.dayChecks | ForEach-Object { $_.Checked })
         $limitMin = [int]$E.numLH.Value * 60 + [int]$E.numLM.Value
         if ($kind -eq 'limit') {
@@ -386,12 +424,18 @@ function Show-RuleEditor($rule) {
             $s = Get-NormalHost $line
             if ($s -and $s -notmatch '\s' -and $s.Contains('.') -and -not $sites.Contains($s)) { $sites.Add($s) }
         }
-        if ($apps.Count -eq 0 -and $sites.Count -eq 0) { Show-Msg 'En az bir favori, program ya da site seç.' 'Warning'; return }
+        $words = @()
+        if ($kind -eq 'kelime') {
+            $words = @(($E.txtWords.Text -split "\r?\n") | ForEach-Object { Get-NormWord $_ } | Where-Object { $_ } | Select-Object -Unique)
+            if ($words.Count -eq 0) { Show-Msg 'En az bir yasaklı kelime yaz.' 'Warning'; return }
+            $apps.Clear(); $sites.Clear()
+        } elseif ($apps.Count -eq 0 -and $sites.Count -eq 0) { Show-Msg 'En az bir favori, program ya da site seç.' 'Warning'; return }
         $E.result = ConvertTo-Rule @{
             id = $E.ruleId; name = $name; kind = $kind; days = $days
             ranges = $(if ($kind -eq 'limit') { @() } else { @($E.ranges | ForEach-Object { @{ s = $_.s; e = $_.e } }) })
             apps = $apps.ToArray(); sites = $sites.ToArray()
             limit = $(if ($kind -eq 'limit') { $limitMin } else { 0 })
+            words = [string[]]$words
         }
         $E.dlg.DialogResult = 'OK'
         $E.dlg.Close()
@@ -713,7 +757,7 @@ function Update-Form {
     foreach ($r in $script:Rules) {
         $on = (Test-RuleCovers $r $wm) -or (@($exceeded | Where-Object { $_.id -eq $r.id }).Count -gt 0)
         $it = New-Object System.Windows.Forms.ListViewItem(([string]$r.name + $(if ($on) { '  (kilitli)' } else { '' })))
-        [void]$it.SubItems.Add($(switch ($r.kind) { 'ders' { 'Ders' } 'limit' { 'Limit' } default { 'Rutin' } }))
+        [void]$it.SubItems.Add($(switch ($r.kind) { 'ders' { 'Ders' } 'limit' { 'Limit' } 'kelime' { 'Kelime' } default { 'Rutin' } }))
         $rg = @(@($r.ranges) | Where-Object { $null -ne $_ })
         if ($r.kind -eq 'limit') {
             $usedMin = [int][math]::Floor((Get-UsedSeconds $usage $r) / 60)

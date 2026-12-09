@@ -61,7 +61,7 @@ class BlockService : AccessibilityService() {
         }
 
         val st = Store.blockState(this)
-        if (st.apps.isEmpty() && st.sites.isEmpty()) return
+        if (st.apps.isEmpty() && st.sites.isEmpty() && st.words.isEmpty()) return
 
         st.apps[pkg]?.let { rule ->
             block("app", "a:$pkg", rule)
@@ -69,10 +69,19 @@ class BlockService : AccessibilityService() {
         }
 
         val barId = urlBars[pkg] ?: return
-        if (st.sites.isEmpty()) return
+        if (st.sites.isEmpty() && st.words.isEmpty()) return
         val url = readUrl(barId) ?: return
-        val hit = st.sites.keys.firstOrNull { Rules.hostMatches(url, it) } ?: return
-        block("site", "s:$hit", st.sites[hit] ?: "")
+        val hit = st.sites.keys.firstOrNull { Rules.hostMatches(url, it) }
+        if (hit != null) {
+            block("site", "s:$hit", st.sites[hit] ?: "")
+            return
+        }
+        // Yasaklı kelime: adreste ya da Google aramasında tek başına geçiyorsa
+        if (st.words.isNotEmpty()) {
+            val prepared = Rules.wordText(url)
+            val w = st.words.keys.firstOrNull { Rules.containsWord(prepared, it) } ?: return
+            block("word", "w:$w", st.words[w] ?: "")
+        }
     }
 
     private fun readUrl(viewId: String): String? {

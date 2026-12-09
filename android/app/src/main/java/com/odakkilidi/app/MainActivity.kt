@@ -96,8 +96,8 @@ class MainActivity : Activity() {
                 else -> Rules.fmtDays(r.days) + " · " + r.ranges.joinToString(", ") { Rules.fmtRange(it) }
             }
             root.addView(Ui.ruleCard(this,
-                badge = when (r.kind) { KIND_DERS -> "📚 DERS"; KIND_LIMIT -> "⏳ LİMİT"; else -> "📅 RUTİN" },
-                badgeColor = when (r.kind) { KIND_DERS -> Ui.ACCENT; KIND_LIMIT -> Ui.AMBER; else -> Ui.ACCENT2 },
+                badge = when (r.kind) { KIND_DERS -> "📚 DERS"; KIND_LIMIT -> "⏳ LİMİT"; KIND_WORDS -> "🔤 KELİME"; else -> "📅 RUTİN" },
+                badgeColor = when (r.kind) { KIND_DERS -> Ui.ACCENT; KIND_LIMIT -> Ui.AMBER; KIND_WORDS -> Ui.RED; else -> Ui.ACCENT2 },
                 title = r.name,
                 line1 = when_,
                 line2 = targetsSummary(r.targets()),
@@ -177,6 +177,7 @@ class MainActivity : Activity() {
         for (p in Presets.ALL) if (sites.containsAll(p.sites) || apps.any { it in p.apps }) names.add(p.name)
         apps.filter { it !in Presets.allApps }.forEach { names.add(appLabel(it)) }
         sites.filter { it !in Presets.allSites }.forEach { names.add(it) }
+        t.filter { it.startsWith("w:") }.forEach { names.add("“${it.substring(2)}”") }
         if (names.isEmpty()) return "Hedef seçilmedi"
         return names.joinToString(", ")
     }

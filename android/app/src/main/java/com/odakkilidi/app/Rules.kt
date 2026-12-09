@@ -12,6 +12,7 @@ data class Range(val start: Int, val end: Int)
 const val KIND_RUTIN = "rutin"
 const val KIND_DERS = "ders"
 const val KIND_LIMIT = "limit"
+const val KIND_WORDS = "kelime"
 const val WEEK = 7 * 1440
 
 data class Rule(
@@ -22,9 +23,11 @@ data class Rule(
     val ranges: List<Range>,
     val apps: Set<String>,         // paket adları
     val sites: Set<String>,        // alan adları
-    val limit: Int = 0             // sadece "limit" türünde: günlük süre (dakika)
+    val limit: Int = 0,            // sadece "limit" türünde: günlük süre (dakika)
+    val words: Set<String> = emptySet() // sadece "kelime" türünde: yasaklı kelimeler
 ) {
-    fun targets(): Set<String> = apps.map { "a:$it" }.toSet() + sites.map { "s:$it" }.toSet()
+    fun targets(): Set<String> =
+        apps.map { "a:$it" }.toSet() + sites.map { "s:$it" }.toSet() + words.map { "w:$it" }.toSet()
 }
 
 data class Config(val rules: List<Rule>)
@@ -65,7 +68,8 @@ object Presets {
 }
 
 /** Şu an engellenenler: hedef -> sebep (kural adı) */
-data class BlockState(val apps: Map<String, String>, val sites: Map<String, String>)
+data class BlockState(val apps: Map<String, String>, val sites: Map<String, String>,
+                      val words: Map<String, String> = emptyMap())
 
 object Rules {
     val DAY_NAMES = listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
@@ -112,17 +116,19 @@ object Rules {
     fun blockState(c: Config, wm: Int, sessions: List<Session>): BlockState {
         val apps = HashMap<String, String>()
         val sites = HashMap<String, String>()
+        val words = HashMap<String, String>()
         for (r in c.rules) {
             if (covers(r, wm)) {
                 r.apps.forEach { apps.putIfAbsent(it, r.name) }
                 r.sites.forEach { sites.putIfAbsent(it, r.name) }
+                r.words.forEach { words.putIfAbsent(it, r.name) }
             }
         }
         for (ss in sessions) {
             ss.apps.forEach { apps.putIfAbsent(it, "Ders modu") }
             ss.sites.forEach { sites.putIfAbsent(it, "Ders modu") }
         }
-        return BlockState(apps, sites)
+        return BlockState(apps, sites, words)
     }
 
     /** Bir hedefin (a:paket / s:site) kurallar yüzünden kaç dakika daha kilitli kalacağı. */
@@ -266,6 +272,29 @@ object Rules {
     fun parseSites(text: String): Set<String> =
         text.lines().map { normalizeHost(it) }.filter { it.isNotEmpty() && !it.contains(' ') && it.contains('.') }.toSet()
 
+    private val TR = java.util.Locale("tr", "TR")
+
+    /** Metni kelimelere ayır: URL çöz, küçük harf, harf/rakam dışını boşluk yap. */
+    fun wordText(s: String): String {
+        var x = s
+        try { x = java.net.URLDecoder.decode(s.replace("%(?![0-9a-fA-F]{2})".toRegex(), "%25"), "UTF-8") } catch (e: Exception) { }
+        x = x.lowercase(TR)
+        val sb = StringBuilder(x.length + 2).append(' ')
+        for (ch in x) sb.append(if (Character.isLetterOrDigit(ch)) ch else ' ')
+        sb.append(' ')
+        return sb.toString().replace(Regex(" +"), " ")
+    }
+
+    /** Kelimeyi normalleştir ("Yasak  Kelime" -> "yasak kelime"). Boşsa "". */
+    fun normWord(w: String): String = wordText(w).trim()
+
+    /** Kelime (ya da kelime grubu) metinde TEK BAŞINA geçiyor mu? ("bet" -> "alfabet" eşleşmez) */
+    fun containsWord(prepared: String, word: String): Boolean =
+        word.isNotEmpty() && prepared.contains(" $word ")
+
+    fun parseWords(text: String): Set<String> =
+        text.lines().map { normWord(it) }.filter { it.isNotEmpty() }.toSet()
+
     fun hostMatches(urlText: String, site: String): Boolean {
         val host = normalizeHost(urlText)
         if (host.isEmpty()) return false
@@ -286,6 +315,7 @@ object Rules {
             o.put("apps", JSONArray(r.apps.toList()))
             o.put("sites", JSONArray(r.sites.toList()))
             if (r.kind == KIND_LIMIT) o.put("limit", r.limit)
+            if (r.words.isNotEmpty()) o.put("words", JSONArray(r.words.toList()))
             arr.put(o)
         }
         return JSONObject().put("v", 2).put("rules", arr).toString()
@@ -315,7 +345,8 @@ object Rules {
                         ranges = ranges(r.optJSONArray("ranges")),
                         apps = strSet(r.optJSONArray("apps")),
                         sites = strSet(r.optJSONArray("sites")),
-                        limit = r.optInt("limit", 0)
+                        limit = r.optInt("limit", 0),
+                        words = strSet(r.optJSONArray("words"))
                     )
                 }
                 Config(rules)

@@ -109,7 +109,7 @@ object Store {
             r.apps.forEach { apps.putIfAbsent(it, "${r.name} · günlük limit doldu") }
             r.sites.forEach { sites.putIfAbsent(it, "${r.name} · günlük limit doldu") }
         }
-        return BlockState(apps, sites)
+        return BlockState(apps, sites, base.words)
     }
 
     // ---- Günlük kullanım (limitler için) ----

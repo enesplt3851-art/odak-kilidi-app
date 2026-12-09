@@ -103,13 +103,14 @@ function ConvertTo-Rule($o) {
     if ($null -ne $o.ranges) {
         $ranges = @($o.ranges | Where-Object { $null -ne $_ } | ForEach-Object { New-Range ([int]$_.s) ([int]$_.e) })
     }
-    $kind = switch ([string]$o.kind) { 'ders' { 'ders' } 'limit' { 'limit' } default { 'rutin' } }
+    $kind = switch ([string]$o.kind) { 'ders' { 'ders' } 'limit' { 'limit' } 'kelime' { 'kelime' } default { 'rutin' } }
     $id = if ($o.id) { [string]$o.id } else { New-RuleId }
     $name = if ($o.name) { [string]$o.name } else { 'Kural' }
     [pscustomobject]@{
         id = $id; name = $name; kind = $kind; days = $days; ranges = $ranges
         apps = (L $o.apps); sites = (L $o.sites)
         limit = $(if ($kind -eq 'limit') { [int]$o.limit } else { 0 })
+        words = [string[]]@(L $o.words | ForEach-Object { $_ } | ForEach-Object { Get-NormWord $_ } | Where-Object { $_ } | Select-Object -Unique)
     }
 }
 
@@ -139,6 +140,7 @@ function ConvertTo-RuleHash($r) {
         ranges = @(@($r.ranges) | Where-Object { $null -ne $_ } | ForEach-Object { @{ s = [int]$_.s; e = [int]$_.e } })
         apps = [string[]](L $r.apps); sites = [string[]](L $r.sites)
         limit = [int]$r.limit
+        words = [string[]](L $r.words)
     }
 }
 
@@ -289,6 +291,7 @@ function Get-RuleTargets($r) {
     $list = New-Object System.Collections.Generic.List[string]
     foreach ($a in (L $r.apps))  { $list.Add("a:$a") }
     foreach ($s in (L $r.sites)) { $list.Add("s:$s") }
+    foreach ($w in (L $r.words)) { $list.Add("w:$w") }
     return , $list.ToArray()
 }
 
@@ -476,4 +479,50 @@ function Get-UsedSeconds($usage, $r) {
 
 function Get-ExceededLimits($cfg, $usage) {
     return , @((Get-TodaysLimits $cfg) | Where-Object { (Get-UsedSeconds $usage $_) -ge ([long]$_.limit * 60) })
+}
+
+
+# ---------- Yasaklı kelimeler ----------
+$Global:OK_TR = [Globalization.CultureInfo]::GetCultureInfo('tr-TR')
+
+# Metni kelimelere ayır: küçük harf (Türkçe), harf/rakam dışını boşluk yap -> " a b c "
+function ConvertTo-WordText([string]$s) {
+    if (-not $s) { return ' ' }
+    $x = $s.ToLower($OK_TR)
+    $x = [regex]::Replace($x, '[^\p{L}\p{Nd}]+', ' ')
+    return ' ' + $x.Trim() + ' '
+}
+
+function Get-NormWord([string]$w) { return (ConvertTo-WordText $w).Trim() }
+
+# Kelime (ya da kelime grubu) metinde TEK BAŞINA geçiyor mu?
+function Test-HasWord([string]$prepared, [string]$word) {
+    return ($word -and $prepared.Contains(" $word "))
+}
+
+# Şu an geçerli olan yasaklı kelimeler
+function Get-ActiveWords($cfg) {
+    $wm = Get-WeekMinute
+    $set = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($r in @($cfg.rules)) {
+        if ($null -eq $r -or $r.kind -ne 'kelime') { continue }
+        if (Test-RuleCovers $r $wm) { foreach ($w in (L $r.words)) { [void]$set.Add($w) } }
+    }
+    return , [string[]]@($set)
+}
+
+# Google Güvenli Arama'yı tarayıcı politikasıyla zorla (kelime kuralı aktifken). Değiştiyse $true.
+function Set-SafeSearchPolicy([bool]$on) {
+    $hklm = [Microsoft.Win32.Registry]::LocalMachine
+    $changed = $false
+    foreach ($path in @('SOFTWARE\Policies\Google\Chrome', 'SOFTWARE\Policies\Microsoft\Edge', 'SOFTWARE\Policies\BraveSoftware\Brave')) {
+        $k = $hklm.CreateSubKey($path)
+        if ($null -eq $k) { continue }
+        $cur = $k.GetValue('ForceGoogleSafeSearch', $null)
+        if ($on -and $cur -ne 1) { $k.SetValue('ForceGoogleSafeSearch', 1, [Microsoft.Win32.RegistryValueKind]::DWord); $changed = $true }
+        if (-not $on -and $null -ne $cur) { $k.DeleteValue('ForceGoogleSafeSearch', $false); $changed = $true }
+        $k.Close()
+    }
+    if ($changed) { Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/target:computer', '/force' -WindowStyle Hidden }
+    return $changed
 }

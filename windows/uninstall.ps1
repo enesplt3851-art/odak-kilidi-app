@@ -27,13 +27,15 @@ if ($ok -ne 'Yes') { exit 0 }
 # 1) Servisi durdur ve sil
 Stop-ScheduledTask -TaskName 'OdakKilidi' -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'OdakKilidi' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'OdakKilidiIzleyici' -Confirm:$false -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*OdakKilidi*worker.ps1*' } |
+    Where-Object { $_.CommandLine -like '*OdakKilidi*worker.ps1*' -or $_.CommandLine -like '*OdakKilidi*izleyici.ps1*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 # 2) Engelleri temizle
 try { [void](Set-HostsBlock @()) } catch {}
 try { [void](Set-BrowserPolicy @()) } catch {}
+try { [void](Set-SafeSearchPolicy $false) } catch {}
 
 # 3) Kısayollar ve dosyalar
 Remove-Item (Join-Path $env:PUBLIC 'Desktop\Odak Kilidi.lnk') -Force -ErrorAction SilentlyContinue

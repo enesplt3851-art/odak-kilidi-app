@@ -33,6 +33,7 @@ class BlockActivity : Activity() {
         val label = when {
             target.startsWith("a:") -> Presets.nameForApp(target.substring(2)) ?: appLabel(target.substring(2))
             target.startsWith("s:") -> Presets.nameForSite(target.substring(2)) ?: target.substring(2)
+            target.startsWith("w:") -> "“${target.substring(2)}” içeren sayfa"
             else -> ""
         }
 

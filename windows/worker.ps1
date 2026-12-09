@@ -145,6 +145,10 @@ while ($true) {
             }
             $sites = $bs.sites
 
+            # Yasaklı kelime kuralı aktifken Google Güvenli Arama zorunlu
+            $wordsOn = (Get-ActiveWords $state.active).Count -gt 0
+            try { if (Set-SafeSearchPolicy $wordsOn) { Write-Log "guvenli arama: $wordsOn" } } catch { Write-Log "guvenli arama hatasi: $_" }
+
             try { if (Set-HostsBlock $sites) { Write-Log "hosts guncellendi ($($sites.Count) site)" } } catch { Write-Log "hosts hatasi: $_" }
             try { if (Set-BrowserPolicy $sites) { Write-Log "tarayici politikasi guncellendi ($($sites.Count) site)" } } catch { Write-Log "politika hatasi: $_" }
 

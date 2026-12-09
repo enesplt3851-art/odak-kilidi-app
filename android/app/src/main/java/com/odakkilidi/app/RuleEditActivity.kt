@@ -40,6 +40,10 @@ class RuleEditActivity : Activity() {
     private lateinit var limitLabel: android.widget.TextView
     private lateinit var daysNote: android.widget.TextView
     private var limitMin = 60
+    private lateinit var kindRow2: LinearLayout
+    private lateinit var pickerSection: LinearLayout
+    private lateinit var wordsSection: LinearLayout
+    private lateinit var wordsEdit: EditText
 
     private fun dp(v: Int) = Ui.dp(this, v)
 
@@ -79,6 +83,8 @@ class RuleEditActivity : Activity() {
         root.addView(Ui.header(this, "Tür"))
         kindRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(kindRow)
+        kindRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(kindRow2)
         kindNote = Ui.note(this, "")
         root.addView(kindNote)
 
@@ -139,7 +145,25 @@ class RuleEditActivity : Activity() {
         limitSection.addView(q2)
 
         // --- Hedefler ---
-        picker.addTo(root)
+        pickerSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(pickerSection)
+        picker.addTo(pickerSection)
+
+        // --- Yasaklı kelimeler ---
+        wordsSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(wordsSection)
+        wordsSection.addView(Ui.header(this, "🔤 Yasaklı kelimeler"))
+        wordsSection.addView(Ui.note(this, "Her satıra bir kelime ya da kelime grubu. Google'da bu kelimelerle arama yapınca ya da adresinde bu kelime geçen bir siteye girince sayfa kapanır (Chrome, Samsung Internet, Edge, Brave, Firefox, Opera).\n\nKelime TEK BAŞINA geçtiğinde yakalanır: \"bet\" yazarsan \"alfabet\" engellenmez. Büyük/küçük harf fark etmez."))
+        wordsEdit = EditText(this).apply {
+            hint = "örnek kelime\nbaşka bir kelime"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 4
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            setText((r?.words ?: emptySet()).sorted().joinToString("\n"))
+        }
+        Ui.styleField(this, wordsEdit)
+        wordsEdit.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        wordsSection.addView(wordsEdit)
 
         // --- Butonlar ---
         root.addView(Ui.button(this, "Kaydet", primary = true) { save() })
@@ -160,14 +184,29 @@ class RuleEditActivity : Activity() {
 
     private fun renderKind() {
         kindRow.removeAllViews()
+        kindRow2.removeAllViews()
         kindRow.addView(Ui.toggle(this, "📅 Rutin", kind == KIND_RUTIN) { kind = KIND_RUTIN; renderKind() })
         kindRow.addView(Ui.toggle(this, "📚 Ders", kind == KIND_DERS) { kind = KIND_DERS; renderKind() })
-        kindRow.addView(Ui.toggle(this, "⏳ Limit", kind == KIND_LIMIT) { kind = KIND_LIMIT; renderKind() })
+        kindRow2.addView(Ui.toggle(this, "⏳ Limit", kind == KIND_LIMIT) { kind = KIND_LIMIT; renderKind() })
+        kindRow2.addView(Ui.toggle(this, "🔤 Kelime", kind == KIND_WORDS) {
+            kind = KIND_WORDS
+            // Yeni kuralda varsayılan: her gün, tüm gün
+            if (oldRule == null && ranges.size == 1 && ranges[0][0] == 9 * 60 && ranges[0][1] == 12 * 60) {
+                ranges[0][0] = 0; ranges[0][1] = 0
+                for (i in 0 until 7) days[i] = true
+                renderDays(); renderRanges()
+            }
+            renderKind()
+        })
         kindNote.text = when (kind) {
             KIND_RUTIN -> "Seçtiğin gün ve saatlerde her hafta otomatik kilitlenir."
             KIND_DERS -> "Haftalık sabit ders saatlerin (örn. hafta içi 14:00–17:00). Anlık ders için ana ekrandaki \"Ders çalışmaya başla\" butonunu kullan."
+            KIND_WORDS -> "Yasaklı kelimeler: seçtiğin saatlerde (her zaman için: her gün, 00:00 → 00:00) bu kelimelerin geçtiği aramalar ve sayfalar kapanır."
             else -> "Günlük kullanım limiti: seçtiklerine günde en fazla belirlediğin süre kadar girebilirsin."
         }
+        val isWords = kind == KIND_WORDS
+        pickerSection.visibility = if (isWords) View.GONE else View.VISIBLE
+        wordsSection.visibility = if (isWords) View.VISIBLE else View.GONE
         val isLimit = kind == KIND_LIMIT
         rangesSection.visibility = if (isLimit) View.GONE else View.VISIBLE
         limitSection.visibility = if (isLimit) View.VISIBLE else View.GONE
@@ -230,7 +269,7 @@ class RuleEditActivity : Activity() {
     private fun save() {
         val isLimit = kind == KIND_LIMIT
         val name = nameEdit.text.toString().trim().ifEmpty {
-            when (kind) { KIND_DERS -> "Ders"; KIND_LIMIT -> "Günlük limit"; else -> "Rutin" }
+            when (kind) { KIND_DERS -> "Ders"; KIND_LIMIT -> "Günlük limit"; KIND_WORDS -> "Yasaklı kelimeler"; else -> "Rutin" }
         }
         if (isLimit && days.none { it }) {
             alert("Gün eksik", "Limitin geçerli olacağı en az bir gün seç.")
@@ -244,9 +283,15 @@ class RuleEditActivity : Activity() {
             alert("Gün eksik", "En az bir gün seç.")
             return
         }
-        val apps = picker.apps()
-        val sites = picker.sites()
-        if (apps.isEmpty() && sites.isEmpty()) {
+        val isWords = kind == KIND_WORDS
+        val apps = if (isWords) emptySet() else picker.apps()
+        val sites = if (isWords) emptySet() else picker.sites()
+        val words = if (isWords) Rules.parseWords(wordsEdit.text.toString()) else emptySet()
+        if (isWords && words.isEmpty()) {
+            alert("Kelime yok", "En az bir yasaklı kelime yaz.")
+            return
+        }
+        if (!isWords && apps.isEmpty() && sites.isEmpty()) {
             alert("Hedef yok", "En az bir favori, uygulama ya da site seç.")
             return
         }
@@ -258,7 +303,8 @@ class RuleEditActivity : Activity() {
             ranges = if (isLimit) emptyList() else ranges.map { Range(it[0], it[1]) },
             apps = apps,
             sites = sites,
-            limit = if (isLimit) limitMin else 0
+            limit = if (isLimit) limitMin else 0,
+            words = words
         )
         val list = base.rules.toMutableList()
         if (index in list.indices) list[index] = rule else list.add(rule)
